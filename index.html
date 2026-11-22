@@ -233,6 +233,20 @@ ol.instr li.heft{color:var(--mut)}
 .board .res{stroke:#22303c;stroke-width:6}
 .board .sel{stroke:var(--acc2);stroke-width:14;opacity:.55}
 .board .snap{fill:rgba(242,169,0,.25);stroke:var(--acc2);stroke-width:4}
+/* Uhr, Zeit-Hinweis, Seite verlassen, Test-Auswertung */
+.clockp{display:inline-block;border-radius:99px;padding:.15rem .65rem;background:#eaf3f3;color:var(--acc);font-weight:700;font-size:.92rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.clockp.warn{background:#fff3cd;color:#9a5b00}.clockp.over{background:#ffe3d3;color:#b23c00}
+.timenote{background:#fff3cd;border:2px solid var(--acc2);color:#7a5200;margin-bottom:.6rem}
+.awaynote{background:#e8f1f8;border:2px solid #9cc3e0;color:#1d4f73;margin-bottom:.6rem}
+.opt.pick{border-color:var(--acc);background:#dff0f1;font-weight:700}
+.saved{background:#eef2f6;color:#4a5866}
+.rev{display:grid;gap:.6rem;text-align:left;margin-top:1rem}
+.rv{border:1px solid var(--line);border-left:7px solid var(--line);border-radius:12px;padding:.6rem .8rem;background:#fff;display:grid;gap:.25rem}
+.rv.ok{border-left-color:var(--ok)}.rv.bad{border-left-color:var(--err)}
+.rv .rq{color:var(--mut);font-size:.95rem}.rv .tip{background:#e8f1f8;color:#1d4f73;border-radius:10px;padding:.35rem .6rem}
+.rv table.kg{font-size:1rem}
+.rvimg{max-width:330px}
+.rvimg svg.board{border-radius:10px}
 </style>
 </head>
 <body>
@@ -339,12 +353,17 @@ function summary() {
     n++; done += d; tasks[t.id] = [got, mx, e, got, mx, t.id, st.title + ': ' + t.title];   // Teile: Tablet ✏️ + Foto 📷
     if (t.foto) fotos.push(t.id);
   }));
-  const extra = { test: ['🏆 Geometrie-Test (Bestwert)', (ST.best || 0) + ' von 12'], fotos: ['📷 Fotos gesendet', Object.keys(ST.fotos || {}).filter(k => fotos.includes(k)).length + ' von ' + fotos.length], min: ['Minuten', String(Math.round((ST.sec || 0) / 60))] };
+  const r = (ST.tests || {}).T, A = ST.away || { n: 0, sec: 0 }, TM = Object.values(ST.times || {});
+  const extra = { test: ['🏆 Geometrie-Test (Bestwert)', (ST.best || 0) + ' von 12'],
+    testv: ['🏆 Test: Versuche', r ? `${r.n}× · letzte ${r.last}/12` + (r.sec ? ` · ⏱ ${mmss(r.sec)} min` : '') + (r.away ? ` · 👀${r.away}` : '') + (r.slow ? ` · ⏰${r.slow}` : '') : '–'],
+    fotos: ['📷 Fotos gesendet', Object.keys(ST.fotos || {}).filter(k => fotos.includes(k)).length + ' von ' + fotos.length], min: ['Minuten', String(Math.round((ST.sec || 0) / 60))],
+    away: ['👀 Seite verlassen', A.n ? `${A.n}× · ${mmss(A.sec)} min` : ''],
+    slow: ['⏰ Aufgaben zu lange (> 150 %)', String(TM.reduce((a, x) => a + (x.slow || 0), 0))] };
   return { stars: totalStars(), max: maxStars(), err: ST.err || 0, done, n, tasks, extra, fotos };
 }
 function payload() {
   return { action: 'save', u: ST.user.u, p: ST.user.pin, app: CONFIG.APP_ID, titel: CONFIG.TITEL, link: PAGE_LINK, t: Date.now(),
-    state: { stars: ST.stars, err: ST.err, errs: ST.errs, sec: ST.sec, fotos: ST.fotos, best: ST.best }, sum: summary() };
+    state: { stars: ST.stars, err: ST.err, errs: ST.errs, sec: ST.sec, fotos: ST.fotos, best: ST.best, tests: ST.tests, away: ST.away, times: ST.times }, sum: summary() };
 }
 async function api(data) {
   const r = await fetch(SERVER_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(data), redirect: 'follow' });
@@ -371,6 +390,28 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(() => { if (ST && document.visibilityState === 'visible') { ST.sec = (ST.sec || 0) + 10; if (ST.sec % 60 === 0) { saveLocal(); dirty = true; if (ST.sec % 300 === 0) sync(); } } }, 10000);
 
+/* ---------- Seite verlassen (anderer Tab, andere App, Home-Bildschirm) ----------
+   Gezählt wird, wenn die Seite unsichtbar ist – oder länger als 3 s den Fokus verliert (z. B. Split View).
+   Foto-Aufnehmen zählt NICHT. Gespeichert: Anzahl, Zeit, die letzten 20 Fälle. */
+let AWAY0 = null, AWAY_HIDDEN = false, AWAY_IGNORE = false, ROUND_NOW = null;
+function awayStart(hidden) { if (hidden) AWAY_HIDDEN = true; if (AWAY0 == null) AWAY0 = Date.now(); }
+function awayEnd() {
+  if (AWAY0 == null || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+  const s = (Date.now() - AWAY0) / 1000, hid = AWAY_HIDDEN; AWAY0 = null; AWAY_HIDDEN = false;
+  if (AWAY_IGNORE) { AWAY_IGNORE = false; return; }
+  if (!ST || s < (hid ? 1 : 3)) return;
+  const A = ST.away = ST.away || { n: 0, sec: 0, log: [] };
+  A.n++; A.sec += Math.round(s); A.log.push([Date.now(), Math.round(s), CUR || 'Übersicht']); if (A.log.length > 20) A.log.splice(0, A.log.length - 20);
+  if (ROUND_NOW) ROUND_NOW.onAway(Math.round(s));
+  save();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') awayStart(true); else setTimeout(awayEnd, 300); });
+window.addEventListener('blur', () => awayStart(false));
+window.addEventListener('focus', () => setTimeout(awayEnd, 300));
+/* Stoppuhr, die nur läuft, wenn die Seite sichtbar ist */
+function Clock() { let acc = 0, t0 = document.visibilityState === 'visible' ? performance.now() : null; const vis = () => { if (document.visibilityState === 'hidden') { if (t0 != null) { acc += performance.now() - t0; t0 = null; } } else if (t0 == null) t0 = performance.now(); }; document.addEventListener('visibilitychange', vis); return { peek() { return (acc + (t0 != null ? performance.now() - t0 : 0)) / 1000; }, stop() { vis(); if (t0 != null) acc += performance.now() - t0; t0 = null; document.removeEventListener('visibilitychange', vis); return Math.max(1, Math.round(acc / 1000)); } }; }
+const mmss = s => { s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
 function miss() { if (ST) { ST.err = (ST.err || 0) + 1; if (CUR) { ST.errs = ST.errs || {}; ST.errs[CUR] = (ST.errs[CUR] || 0) + 1; } saveLocal(); dirty = true; } }
 function award(id) {
   if (ST.stars[id]) return false;
@@ -383,6 +424,19 @@ function header() {
   const on = !!ST;
   for (const id of ['who', 'starcount', 'logout', 'cloud']) $('#' + id).hidden = !on;
   if (on) { $('#who').textContent = ST.user.name + (ST.user.klasse ? ' · ' + ST.user.klasse : ''); $('#starcount').textContent = '⭐ ' + totalStars() + ' / ' + maxStars(); if (!SERVER_URL) cloud('off'); }
+}
+
+function testRecord(id, ok, n, x = {}) { ST.tests = ST.tests || {}; const r = ST.tests[id] || { n: 0, best: 0, last: 0 }; r.n++; r.last = ok; r.best = Math.max(r.best, ok); r.of = n; r.sec = x.sec || 0; r.away = x.away || 0; r.slow = x.slow || 0; ST.tests[id] = r; ST.best = Math.max(ST.best || 0, ok); save(); }
+const plainT = h => { const d = document.createElement('div'); d.innerHTML = String(h || ''); return (d.textContent || '').replace(/\s+/g, ' ').trim(); };
+/* Im Test: Lösung auf einer KOPIE des Bretts zeichnen (für die Übersicht am Ende) – das Kind sieht sie während des Tests nicht. */
+function examSnap(svg, draw) {
+  if (!svg) return null;
+  const pre = svg.cloneNode(true);
+  try { draw && draw(); } catch (e) { }
+  const snap = svg.cloneNode(true); snap.querySelectorAll('.ghostrot').forEach(g => g.classList.add('go'));
+  snap.removeAttribute('id'); snap.classList.remove('tappable'); snap.classList.add('snap');
+  svg.replaceWith(pre);
+  return snap;
 }
 
 /* ---------- Anmeldung ---------- */
@@ -410,8 +464,8 @@ function showLogin(msg) {
     if (!/^\d{3,8}$/.test(u.pin)) return bad('Bitte schreibe deine PIN (nur Ziffern).');
     let local = null; try { local = JSON.parse(localStorage.getItem(userKey(u))); } catch (e) { }
     if (!SERVER_URL && local && local.user && local.user.pin !== u.pin) return bad('Die PIN ist falsch.');
-    ST = { user: u, stars: {}, err: 0, errs: {}, sec: 0, fotos: {}, best: 0 };
-    if (local && local.user && local.user.pin === u.pin) { Object.assign(ST, local); ST.user = Object.assign({}, local.user, { pin: u.pin }); ST.fotos = ST.fotos || {}; }
+    ST = { user: u, stars: {}, err: 0, errs: {}, sec: 0, fotos: {}, best: 0, tests: {}, away: { n: 0, sec: 0, log: [] }, times: {} };
+    if (local && local.user && local.user.pin === u.pin) { Object.assign(ST, local); ST.user = Object.assign({}, local.user, { pin: u.pin }); ST.fotos = ST.fotos || {}; ST.tests = ST.tests || {}; ST.away = ST.away || { n: 0, sec: 0, log: [] }; ST.times = ST.times || {}; }
     if (SERVER_URL) {
       go.disabled = true; fb.className = 'fb info'; fb.innerHTML = 'Einen Moment … ☁️';
       let r = null;
@@ -422,7 +476,9 @@ function showLogin(msg) {
       if (r && r.ok) {
         ST.user.name = r.voll || r.name || u.u; ST.user.klasse = r.klasse || '';
         const d = r.data && r.data.state;
-        if (d) { Object.assign(ST.stars, d.stars || {}); ST.err = Math.max(ST.err || 0, d.err || 0); ST.sec = Math.max(ST.sec || 0, d.sec || 0); ST.best = Math.max(ST.best || 0, d.best || 0); for (const k in (d.errs || {})) ST.errs[k] = Math.max(ST.errs[k] || 0, d.errs[k]); for (const k in (d.fotos || {})) if (!ST.fotos[k] || (d.fotos[k].t || 0) > (ST.fotos[k].t || 0)) ST.fotos[k] = d.fotos[k]; }
+        if (d) { Object.assign(ST.stars, d.stars || {}); ST.err = Math.max(ST.err || 0, d.err || 0); ST.sec = Math.max(ST.sec || 0, d.sec || 0); ST.best = Math.max(ST.best || 0, d.best || 0); for (const k in (d.errs || {})) ST.errs[k] = Math.max(ST.errs[k] || 0, d.errs[k]); for (const k in (d.fotos || {})) if (!ST.fotos[k] || (d.fotos[k].t || 0) > (ST.fotos[k].t || 0)) ST.fotos[k] = d.fotos[k];
+          for (const k in (d.tests || {})) { const a = ST.tests[k], b = d.tests[k]; if (!a || b.n > a.n) ST.tests[k] = b; }
+          if (d.away && d.away.n > (ST.away.n || 0)) ST.away = d.away; for (const k in (d.times || {})) if (!ST.times[k] || d.times[k].n > ST.times[k].n) ST.times[k] = d.times[k]; }
         cloud('ok');
       } else {
         // Server nicht erreichbar: nur weiter, wenn dieses Gerät den Zugang schon kennt
@@ -687,43 +743,75 @@ function taskNav(t) {
 function runRound(host, t, cfg) {
   const exam = !!cfg.exam;
   let queue = []; for (let i = 0; i < cfg.n; i++) queue.push(cfg.make(i));
-  let errs = 0, streak = 0, results = [];
-  const bar = el('div', { class: 'bar' }, el('i')), pills = el('div', { class: 'row', style: 'gap:.4rem' });
-  const hudBox = el('div', { class: 'hud' }, el('div', { style: 'flex:1;min-width:160px' }, el('div', { class: 'prog' }), bar), pills);
+  let errs = 0, streak = 0, results = [], tick = null, rSec = 0, rAway = 0, rSlow = 0;
+  const bar = el('div', { class: 'bar' }, el('i')), pills = el('div', { class: 'row', style: 'gap:.4rem' }), clockEl = el('span', { class: 'clockp', title: 'Zeit für diese Aufgabe' });
+  const hudBox = el('div', { class: 'hud' }, el('div', { style: 'flex:1;min-width:160px' }, el('div', { class: 'prog' }), bar), clockEl, pills);
   const stage = el('div');
   if (cfg.intro) host.append(el('div', { class: 'card', style: 'margin-bottom:.7rem', html: T(cfg.intro) }));
+  if (exam) host.append(el('div', { class: 'card', style: 'margin-bottom:.7rem', html: T('🏁 <b>Test:</b> Bei jeder Aufgabe hast du <b>einen</b> Versuch. Du siehst <b>erst am Ende</b>, was richtig und falsch war – mit einem Tipp zu jedem Fehler. Die Uhr zeigt die geplante Zeit. 👀 Bleib beim Test: Wenn du die Seite oder die App verlässt, wird das gespeichert.') + '<br><span class="en">One try per task. Results at the end. Leaving the page is recorded.</span>' }));
   host.append(hudBox, stage);
   function hud() {
     const done = results.length, all = done + queue.length + (cur && !cur.over ? 1 : 0);
     hudBox.querySelector('.prog').innerHTML = `Aufgabe ${Math.min(done + 1, all)} von ${all}` + (exam ? '' : ` <span class="dotsrow">${results.map(r => `<i class="${r.ok ? 'g' : 'r'}"></i>`).join('')}</span>`);
     bar.firstChild.style.width = (100 * done / Math.max(1, all)) + '%';
-    pills.innerHTML = (exam ? `<span class="pill2">✅ ${results.filter(r => r.ok).length}</span>` : '') + `<span class="pill2 ${errs ? 'bad' : ''}">❌ ${errs} Fehler</span>` + (streak >= 3 ? `<span class="pill2 fire">🔥 ${streak} richtig hintereinander</span>` : '');
+    pills.innerHTML = exam ? '' : `<span class="pill2 ${errs ? 'bad' : ''}">❌ ${errs} Fehler</span>` + (streak >= 3 ? `<span class="pill2 fire">🔥 ${streak} richtig hintereinander</span>` : '');
   }
   let cur = null;
   function next() {
+    clearInterval(tick);
     if (!queue.length) return finish();
     const it = queue.shift(); cur = it; it.over = false; stage.innerHTML = '';
-    let itemErr = 0;
+    let itemErr = 0, your = '', away = 0, over = 0, snap = null, solT = '';
     const fb = el('div', { class: 'fb' }), nav = el('div', { class: 'row' }); let mounted = false;
+    const notes = el('div'); stage.append(notes);
     const box = el('div', { class: 'card item' }); stage.append(box);
+    const clock = Clock(), est = it.est || 60;
+    const upd = () => {
+      if (it.over) return;
+      const sec = clock.peek(), r = sec / est;
+      clockEl.textContent = '⏱ ' + mmss(sec) + ' / ca. ' + mmss(est);
+      clockEl.className = 'clockp' + (r > 1.5 ? ' over' : r > 1.2 ? ' warn' : '');
+      if (r > 1.2 && over < 1) over = 1;
+      if (r > 1.5 && over < 2) {
+        over = 2;
+        notes.append(el('div', { class: 'fb timenote', html: T(exam ? '⏰ Du brauchst länger als geplant. Lies die Aufgabe noch einmal ruhig durch. Wenn du nicht weiterkommst, gib deine beste Antwort ein.' : '⏰ Du brauchst länger als geplant. Zähle die Kästchen Schritt für Schritt. Lies den Merksatz der Station (oben auf der Stationsseite) noch einmal.') + ' <span class="en">(You are taking longer than planned.)</span>' }));
+      }
+    };
+    upd(); tick = setInterval(upd, 1000);
+    ROUND_NOW = { onAway(sec) {
+      away++;
+      let n = notes.querySelector('.awaynote'); if (!n) { n = el('div', { class: 'fb awaynote' }); notes.prepend(n); }
+      n.innerHTML = `👀 Du hast die Seite verlassen (${away}×). Das wird gespeichert. Bitte arbeite allein – ohne andere Apps. <span class="en">(You left the page – this is recorded.)</span>`;
+    } };
     const R = {
-      exam, tries: () => itemErr,
+      exam, it, tries: () => itemErr,
+      your(v) { your = v; },
+      snap(x) { snap = x; },
+      solTxt(x) { solT = x; },
       mount(panel) { panel.append(fb, nav); mounted = true; },
       wrong(h, final) {
         if (it.over) return; itemErr++; errs++; streak = 0; miss();
+        if (exam) { it.hint = h; end(false); return; }      // im Test: keine Rückmeldung, Tipp kommt in die Übersicht
         fb.className = 'fb err'; fb.innerHTML = T('❌ ' + h); hud();
-        if (final || exam) end(false);
+        if (final) end(false);
       },
-      right(h) { if (it.over) return; fb.className = 'fb ok'; fb.innerHTML = T('✅ ' + (itemErr ? 'Jetzt stimmt es. ' : pick(PRAISE) + ' ') + (h || '')); end(itemErr === 0); },
+      right(h) {
+        if (it.over) return;
+        if (exam) { it.hint = h; end(true); return; }
+        fb.className = 'fb ok'; fb.innerHTML = T('✅ ' + (itemErr ? 'Jetzt stimmt es. ' : pick(PRAISE) + ' ') + (h || '')); end(itemErr === 0);
+      },
       info(h) { if (!it.over) { fb.className = 'fb info'; fb.innerHTML = T(h); } }
     };
     function end(ok) {
-      it.over = true; if (ok) streak++;
-      results.push({ it, ok });
-      if (!ok && !exam && !it.requeued) { const c = it.again ? it.again() : it; c.requeued = true; queue.push(c); fb.innerHTML += '<div class="again">↻ Diese Art von Aufgabe kommt am Ende noch einmal.</div>'; }
-      if (exam && !ok && it.sol) fb.innerHTML += '<div style="font-weight:500;margin-top:.3rem">' + T(it.sol) + '</div>';
+      it.over = true; clearInterval(tick); if (ok) streak++;
+      const sec = clock.stop(); rSec += sec; rAway += away; if (over >= 2) rSlow++;
+      const tm = (ST.times = ST.times || {})[t.id] = (ST.times[t.id] || { n: 0, sec: 0, slow: 0, away: 0 });
+      tm.n++; tm.sec += sec; if (over >= 2) tm.slow++; tm.away += away;
+      const qe = box.querySelector('.q'); results.push({ it, ok, your, solT, sec, est, away, snap, qtxt: it.qtxt || (qe ? qe.innerHTML : '') });
+      if (exam) { fb.className = 'fb saved'; fb.innerHTML = '✓ Antwort gespeichert.'; }
+      else if (!ok && !it.requeued) { const c = it.again ? it.again() : it; c.requeued = true; queue.push(c); fb.innerHTML += '<div class="again">↻ Diese Art von Aufgabe kommt am Ende noch einmal.</div>'; }
       hud();
-      const w = el('button', { class: 'btn', html: queue.length ? 'Weiter →' : 'Ergebnis ansehen →', onclick: next });
+      const w = el('button', { class: 'btn', html: queue.length ? 'Weiter →' : (exam ? 'Test beenden – Ergebnis ansehen →' : 'Ergebnis ansehen →'), onclick: next });
       nav.innerHTML = ''; nav.append(w); w.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     it.show(box, R);
@@ -731,13 +819,14 @@ function runRound(host, t, cfg) {
     hud(); window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function finish() {
+    clearInterval(tick); ROUND_NOW = null;
     stage.innerHTML = ''; hudBox.remove();
     const ok = results.filter(r => r.ok).length;
     let k, title, msg;
     if (exam) {
-      k = ok >= 11 ? 3 : ok >= 9 ? 2 : ok >= 7 ? 1 : 0; ST.best = Math.max(ST.best || 0, ok);
-      title = ok >= 11 ? '🏆 Super – du bist fit in Geometrie!' : ok >= 9 ? '👍 Gut gemacht!' : ok >= 7 ? '🙂 Schon ganz gut!' : '💪 Übe noch ein bisschen!';
-      msg = `<span class="big">${ok} von ${results.length}</span> Aufgaben richtig.`;
+      const th = cfg.th || [11, 9, 7]; k = ok >= th[0] ? 3 : ok >= th[1] ? 2 : ok >= th[2] ? 1 : 0; testRecord(t.id, ok, results.length, { sec: rSec, away: rAway, slow: rSlow });
+      title = ok >= th[0] ? '🏆 Super – Test bestanden!' : ok >= th[1] ? '👍 Gut gemacht!' : ok >= th[2] ? '🙂 Schon ganz gut!' : '💪 Übe noch ein bisschen – dann versuche es noch einmal!';
+      msg = `<span class="big">${ok} von ${results.length}</span> Aufgaben richtig. · ⏱ ${mmss(rSec)} min`;
     } else {
       k = errs === 0 ? 3 : errs <= 2 ? 2 : 1;
       title = errs === 0 ? '🏆 Fehlerfrei! Perfekt!' : errs <= 2 ? '👍 Gut gemacht!' : '💪 Geschafft!';
@@ -746,12 +835,23 @@ function runRound(host, t, cfg) {
     const isNew = k ? awardN(t.id, k) : 0, have = starsOf(t);
     const card = el('div', { class: 'card cert' },
       el('h2', title), el('p', { html: msg }), el('div', { class: 'bigstars', html: starRow(k, 3) }),
-      el('p', { class: 'mut', html: exam ? '7 richtig = ⭐ · 9 richtig = ⭐⭐ · 11 richtig = ⭐⭐⭐' : '0 Fehler = ⭐⭐⭐ · 1–2 Fehler = ⭐⭐ · mehr Fehler = ⭐' }),
+      el('p', { class: 'mut', html: exam ? `${(cfg.th || [11, 9, 7])[2]} richtig = ⭐ · ${(cfg.th || [11, 9, 7])[1]} richtig = ⭐⭐ · ${(cfg.th || [11, 9, 7])[0]} richtig = ⭐⭐⭐<br>🔁 Das war dein ${ST.tests[t.id].n}. Versuch. Bestwert: ${ST.tests[t.id].best} von ${results.length}.` : '0 Fehler = ⭐⭐⭐ · 1–2 Fehler = ⭐⭐ · mehr Fehler = ⭐' }),
       el('p', { html: have < 3 ? `<b>Schaffst du es ${exam ? 'noch besser' : 'ohne Fehler'}? Dann bekommst du ${3 - have === 1 ? 'den letzten Stern' : 'mehr Sterne'}!</b>` : (isNew ? '<b>Neue Sterne! 🎉</b>' : 'Du hast hier schon alle 3 Sterne. 🌟') }));
-    const wrong = results.filter(r => !r.ok);
-    if (exam && wrong.length) {
-      const names = [...new Set(wrong.map(r => r.it.st).filter(Boolean))];
-      card.append(el('div', { class: 'box', style: 'text-align:left', html: '<b>Das übst du noch einmal:</b><ul>' + names.map(n => `<li>${n}</li>`).join('') + '</ul>' }));
+    if (rAway) card.append(el('div', { class: 'fb awaynote', html: `👀 Du hast die Seite <b>${rAway}-mal</b> verlassen. Deine Lehrkraft sieht das.` }));
+    if (exam) {
+      // Auswertung: jede Aufgabe mit deiner Antwort, der Lösung und einem Tipp
+      const list = el('div', { class: 'rev' }, el('h3', '📋 Deine Aufgaben – was war richtig?'));
+      results.forEach((r, i) => list.append(el('div', { class: 'rv ' + (r.ok ? 'ok' : 'bad'), html:
+        `<b>${r.ok ? '✅' : '❌'} Aufgabe ${i + 1}</b>` +
+        `<div class="rq">${r.qtxt || ''}</div>` +
+        `<div>Deine Antwort: <b>${r.your || '–'}</b></div>` +
+        (r.ok ? '' : `<div>Richtig: <b class="corr">${r.solT || (r.it.sol || '').replace(/^Lösung: /, '')}</b></div>` + (r.it.hint ? `<div class="tip">💡 ${T(r.it.hint)}</div>` : '')) +
+        (r.snap ? '<div class="rvimg"></div>' : '') +
+        `<div class="mut" style="font-size:.85rem">⏱ ${mmss(r.sec)} min (geplant ca. ${mmss(r.est)})${r.away ? ' · 👀 ' + r.away + '× verlassen' : ''}</div>` })));
+      list.querySelectorAll('.rv').forEach((d, i) => { const sn = results[i].snap, h = d.querySelector('.rvimg'); if (sn && h) h.append(sn); });
+      card.append(list);
+      const wrong = results.filter(r => !r.ok), names = [...new Set(wrong.map(r => r.it.st).filter(Boolean))];
+      if (names.length) card.append(el('div', { class: 'box', style: 'text-align:left;margin-top:.8rem', html: '<b>Das übst du noch einmal:</b><ul>' + names.map(n => `<li>${n}</li>`).join('') + '</ul>' }));
     }
     card.append(taskNav(t));
     stage.append(card); save(); window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -768,7 +868,14 @@ function choose(panel, q, opts, R, o = {}) {
   (o.keep ? opts : shuffle(opts)).forEach(op => {
     const b = el('button', { class: 'opt', html: op.t }); list.append(b);
     b.addEventListener('click', () => {
-      if (lock) return; lock = true;
+      if (lock) return; lock = true; R.your && R.your(plainT(op.t));
+      if (R.exam) {          // Test: nur markieren – Lösung kommt in die Übersicht am Ende
+        b.classList.add('pick');
+        const brd = list.closest('.item') && list.closest('.item').querySelector('svg.board');
+        R.snap(examSnap(brd, () => o.after && o.after(!!op.ok)));
+        if (op.ok) R.right(o.expl || ''); else R.wrong((op.why ? op.why + ' ' : '') + (o.expl || ''), true);
+        return;
+      }
       if (op.ok) { b.classList.add('right'); o.after && o.after(true); R.right(o.expl || ''); }
       else { b.classList.add('wrong'); [...list.children].forEach(x => { if (x._ok) x.classList.add('right'); }); o.after && o.after(false); R.wrong((op.why ? op.why + ' ' : '') + (o.expl || 'Die richtige Antwort ist grün.'), true); }
     });
@@ -782,10 +889,20 @@ function tapPoint(k, R, o) {
   let wrongs = 0, done = false, rr = null;
   const handler = p => {
     if (done || R.over) return;
+    if (R.exam) {           // Test: Punkt nur markieren (orange), keine Rückmeldung
+      done = true; k.clear('hot'); k.dot(p, '', 'z');
+      const ok = o.ok(p);
+      let h = ''; if (!ok) { h = o.hint(p); k.clear('aux'); }
+      R.your(ok ? 'richtiger Punkt' : 'Punkt angetippt (orange im Bild)');
+      R.snap(examSnap(k.svg, () => { if (!ok) { if (o.onFail) o.onFail(); k.dot(o.sol, '', 'ok'); } }));
+      R.solTxt('der grüne Punkt im Bild');
+      const rule = R.it && R.it.sol ? ' ' + R.it.sol.replace(/^Lösung: /, '') : '';
+      if (ok) R.right(''); else R.wrong(h + rule, true);
+      return;
+    }
     if (o.ok(p)) { done = true; k.clear('hot'); o.onOk(p); return; }
     wrongs++; k.clear('hot'); const m = k.ring(p, 'kring bad'); setTimeout(() => m.remove(), 900);
-    R.wrong(o.hint(p), R.exam);
-    if (R.exam) { done = true; o.onFail && o.onFail(); return; }
+    R.wrong(o.hint(p), false);
     if (wrongs >= 2 && o.sol) { rr = k.ring(o.sol, 'kring sol'); R.info('Tipp: Tippe auf den blinkenden Punkt.'); }
   };
   o.k = k; k._tap = handler; if (!k._tapOn) { k._tapOn = true; k.tap(p => k._tap(p)); }
@@ -797,7 +914,7 @@ function tapPoint(k, R, o) {
 const S0 = I(6, 4);
 function itOrthoCheck() {
   const d1 = pick(DIRS), yes = Math.random() < .5, d2 = yes ? iperp(d1) : pick(near90(d1));
-  return { st: 'Station 1: Orthogonale Geraden', again: itOrthoCheck, sol: yes ? 'Lösung: g ⊥ h.' : 'Lösung: g und h sind nicht orthogonal.',
+  return { est: 40, st: 'Station 1: Orthogonale Geraden', again: itOrthoCheck, sol: yes ? 'Lösung: g ⊥ h.' : 'Lösung: g und h sind nicht orthogonal.',
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.line(S0, d1, 'kl c1'); k.line(S0, d2, 'kl c2'); k.lab(S0, d1, 'g', 4.4, 'c-c1'); k.lab(S0, d2, 'h', 3.4, 'c-c2'); k.dot(S0);
@@ -818,7 +935,7 @@ function itTapLine(par) {
       if (sol) return { d, A, P, sol };
     }
   };
-  const it = { st: par ? 'Station 4: Parallele Geraden' : 'Station 1: Orthogonale Geraden', again: () => itTapLine(par),
+  const it = { est: 60, st: par ? 'Station 4: Parallele Geraden' : 'Station 1: Orthogonale Geraden', again: () => itTapLine(par),
     show(box, R) {
       const { d, A, P, sol } = make(), [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.line(A, d, 'kl c1'); k.lab(A, d, 'g', -4.5, 'c-c1'); k.dot(P, 'P', 'acc');
@@ -852,7 +969,7 @@ const RULES_ORTHO = [
 ];
 function itRule(bank, st) {
   const [q, a, w, ex] = pick(bank);
-  return { st, again: () => itRule(bank, st), sol: 'Lösung: ' + a,
+  return { est: 35, st, again: () => itRule(bank, st), sol: 'Lösung: ' + a,
     show(box, R) { const c = el('div', { class: 'narrow' }); box.append(c); choose(c, q, [{ t: a, ok: true }, ...w.map(x => ({ t: x }))], R, { expl: ex }); R.mount(c); } };
 }
 
@@ -874,7 +991,7 @@ function itMirrorCheck() {
   if (kind === 'dist') { const s = pick([1, -1]); Q = I(C.x + s * ax.n.x * ax.side(C), C.y + s * ax.n.y * ax.side(C)); if (!inK(Q) || ax.side(Q) !== ax.side(C) || ax.dist(Q) === 0) Q = I(C.x + ax.n.x * ax.side(C), C.y + ax.n.y * ax.side(C)); why = `P ist ${ax.dist(P)} ${ax.unit} von g entfernt, P' aber ${ax.dist(Q)}.`; }
   if (kind === 'shift') { const s = pick([1, -1]), sh = ax.t === 'v' || ax.t === 'h' ? ax.d : I(ax.d.x, ax.d.y); Q = I(C.x + s * sh.x, C.y + s * sh.y); if (!inK(Q)) Q = I(C.x - s * sh.x, C.y - s * sh.y); why = 'P\' ist zur Seite verschoben. Die Strecke PP\' ist nicht orthogonal zu g.'; }
   const yes = eq(Q, C);
-  return { st: 'Station 2: Achsenspiegelung', again: itMirrorCheck, sol: yes ? 'Lösung: richtig gespiegelt.' : 'Lösung: falsch. ' + why,
+  return { est: 45, st: 'Station 2: Achsenspiegelung', again: itMirrorCheck, sol: yes ? 'Lösung: richtig gespiegelt.' : 'Lösung: falsch. ' + why,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.line(ax.p, ax.d, 'kl axis'); k.lab(ax.p, ax.d, 'g', ax.t === 'v' ? .8 : ax.t === 'h' ? 11 : 4, 'c-axis');
@@ -899,7 +1016,7 @@ const polyArea = pts => Math.abs(pts.reduce((s, p, i) => s + icross(p, pts[(i + 
 function sortCCW(pts) { const c = pts.reduce((a, p) => V.add(a, V.mul(p, 1 / pts.length)), I(0, 0)); return pts.slice().sort((a, b) => Math.atan2(c.y - a.y, a.x - c.x) - Math.atan2(c.y - b.y, b.x - c.x)); }
 /* Figur spiegeln (Achse oder Punkt): nacheinander auf A', B', C' tippen */
 function mirrorTapItem(o) {
-  return { st: o.st, again: o.again, sol: o.sol,
+  return { est: o.est || Math.max(45, 35 * o.pts.length + 20), st: o.st, again: o.again, sol: o.sol,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); o.draw(k);
       const pts = sortCCW(o.pts), img = pts.map(o.f);
@@ -949,7 +1066,7 @@ const AXOPT = ['0', '1', '2', '3', '4', '6', 'unendlich viele'];
 function drawShape(k, s, cls = 'kp c1') { if (s.circle) { k.circle(I(6, 4), 3.2, cls); k.dot(I(6, 4)); } else k.poly(s.pts, cls); }
 function itAxes() {
   const s = pick(SHAPES), right = s.ax === '∞' ? 'unendlich viele' : String(s.ax);
-  return { st: 'Station 3: Symmetrieachsen', again: itAxes, sol: `Lösung: ${right}.`,
+  return { est: 45, st: 'Station 3: Symmetrieachsen', again: itAxes, sol: `Lösung: ${right}.`,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); drawShape(k, s);
       choose(r, 'Wie viele <b>Symmetrieachsen</b> hat die Figur?', AXOPT.map(t => ({ t, ok: t === right })), R, { keep: true, row: true,
@@ -1011,7 +1128,7 @@ function letterBoard(host, ch) {
 function itLetter() {
   const ch = pick(Object.keys(LET)), ty = LET[ch];
   const opts = [['s', 'eine <b>senkrechte</b> Achse'], ['w', 'eine <b>waagrechte</b> Achse'], ['b', 'eine senkrechte <b>und</b> eine waagrechte Achse'], ['n', '<b>keine</b> Symmetrieachse']];
-  return { st: 'Station 3: Symmetrieachsen', again: itLetter, sol: 'Lösung: ' + opts.find(o => o[0] === ty)[1].replace(/<\/?b>/g, ''),
+  return { est: 35, st: 'Station 3: Symmetrieachsen', again: itLetter, sol: 'Lösung: ' + opts.find(o => o[0] === ty)[1].replace(/<\/?b>/g, ''),
     show(box, R) {
       const [l, r] = twoCol(box), lb = letterBoard(l, ch);
       choose(r, `Welche <b>Symmetrieachsen</b> hat der Buchstabe <b>${ch}</b>?`, opts.map(([k2, t]) => ({ t, ok: k2 === ty })), R, { keep: true,
@@ -1028,7 +1145,7 @@ const HALF = [
 function itComplete() {
   const base = pick(HALF), flip = Math.random() < .5, half = flip ? base.map(p => I(12 - p.x, p.y)) : base, f = p => I(12 - p.x, p.y);
   const need = half.filter(p => p.x !== 6);
-  return { st: 'Station 3: Symmetrieachsen', again: itComplete,
+  return { est: 150, st: 'Station 3: Symmetrieachsen', again: itComplete,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.line(I(6, 0), I(0, 1), 'kl axis'); k.pline(half, 'kl c1 thick');
@@ -1054,7 +1171,7 @@ function itRelation() {
   let d2 = type === 'par' ? d1 : type === 'perp' ? iperp(d1) : pick(DIRS.filter(e => icross(e, d1) !== 0 && idot(e, d1) !== 0));
   const A = I(rint(3, 5), rint(2, 3)), B = I(rint(7, 9), rint(5, 6));
   const right = { par: 'g ∥ h', perp: 'g ⊥ h', none: 'weder ∥ noch ⊥' }[type];
-  return { st: 'Station 4: Parallele Geraden', again: itRelation, sol: 'Lösung: ' + right,
+  return { est: 45, st: 'Station 4: Parallele Geraden', again: itRelation, sol: 'Lösung: ' + right,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.line(A, d1, 'kl c1'); k.line(B, d2, 'kl c2'); k.lab(A, d1, 'g', -3, 'c-c1'); k.lab(B, d2, 'h', 3, 'c-c2');
@@ -1105,7 +1222,7 @@ function itSideRel() {
   const opp = Math.random() < .55, i = rint(0, 3), j = opp ? (i + 2) % 4 : (i + 1) % 4, rel = opp ? '∥' : '⊥';
   const yes = opp ? icross(s[i], s[j]) === 0 : idot(s[i], s[j]) === 0;
   const a = SIDE[i], b = opp && i >= 2 ? SIDE[j] : SIDE[j];
-  return { st: 'Station 4: Parallele Geraden', again: itSideRel, sol: `Lösung: ${a} ${rel} ${b} ist ${yes ? 'wahr' : 'falsch'}.`,
+  return { est: 50, st: 'Station 4: Parallele Geraden', again: itSideRel, sol: `Lösung: ${a} ${rel} ${b} ist ${yes ? 'wahr' : 'falsch'}.`,
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); drawQuad(k, pts);
       WF(`Stimmt die Aussage? <span class="stmt">${a} ${rel} ${b}</span>`, yes, R, r,
@@ -1121,7 +1238,7 @@ function itSideRel() {
 function itNames(exam) {
   const type = pick(['quadrat', 'rechteck', 'raute', 'pgram', 'trapez', 'drachen', 'allg', 'quadrat', 'raute', 'rechteck']), pts = quadOf(type), nm = quadNames(pts);
   const right = QN.filter(([k2]) => nm[k2]).map(x => x[1]);
-  return { st: 'Station 5: Vierecke erkennen', again: () => itNames(exam), sol: 'Lösung: ' + (right.join(', ') || 'kein besonderes Viereck'),
+  return { est: 75, st: 'Station 5: Vierecke erkennen', again: () => itNames(exam), sol: 'Lösung: ' + (right.join(', ') || 'kein besonderes Viereck'),
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); drawQuad(k, pts);
       r.append(el('div', { class: 'q', html: T('Welche Namen passen? <b>Kreuze alle</b> passenden Namen an. <span class="en">(Often several names fit!)</span>') }));
@@ -1133,15 +1250,21 @@ function itNames(exam) {
       go.addEventListener('click', () => {
         if (lock) return; if (!sel.size) { R.info('Kreuze mindestens einen Namen an.'); return; } lock = true; go.disabled = true;
         const want = new Set(right.length ? right : ['kein besonderes Viereck']); let ok = true;
-        chips.querySelectorAll('.chip').forEach(c => { const n = c.textContent, a = sel.has(n), w = want.has(n); if (a && w) c.classList.add('right'); else if (a && !w) { c.classList.add('wrong'); ok = false; } else if (!a && w) { c.classList.add('miss'); ok = false; } });
+        R.your && R.your([...sel].join(', '));
+        if (R.exam) { chips.querySelectorAll('.chip').forEach(c => { const n = c.textContent; if (sel.has(n) !== want.has(n)) ok = false; }); }
+        else chips.querySelectorAll('.chip').forEach(c => { const n = c.textContent, a = sel.has(n), w = want.has(n); if (a && w) c.classList.add('right'); else if (a && !w) { c.classList.add('wrong'); ok = false; } else if (!a && w) { c.classList.add('miss'); ok = false; } });
+        const drawProps = () => {
         // Eigenschaften zeigen
         const s = [0, 1, 2, 3].map(i => V.sub(pts[(i + 1) % 4], pts[i]));
         if (nm.p1) { k.seg(pts[0], pts[1], 'kl hl1', 'res'); k.seg(pts[2], pts[3], 'kl hl1', 'res'); } if (nm.p2) { k.seg(pts[1], pts[2], 'kl hl2', 'res'); k.seg(pts[3], pts[0], 'kl hl2', 'res'); }
         s.forEach((x, i) => { if (idot(x, s[(i + 1) % 4]) === 0) k.ra(pts[(i + 1) % 4], s[(i + 1) % 4], V.mul(x, -1)); });
+        };
+        if (R.exam) R.snap(examSnap(k.svg, drawProps)); else drawProps();
         const why = [nm.p1 && nm.p2 ? 'AB ∥ DC und AD ∥ BC' : nm.p1 ? 'AB ∥ DC' : nm.p2 ? 'AD ∥ BC' : 'keine parallelen Seiten', nm.eqAll ? '4 gleich lange Seiten' : '', nm.right ? '4 rechte Winkel' : '', nm.drachen && !nm.eqAll ? 'eine Diagonale ist Symmetrieachse' : ''].filter(Boolean).join(' · ');
-        const ex = `Richtig ist: <b>${right.join(', ') || 'kein besonderes Viereck'}</b>.<br>Eigenschaften: ${why}.<br><span class="mut">Grün = richtig angekreuzt · Rot = falsch angekreuzt · Gelb = vergessen</span>`;
+        const ex = `Richtig ist: <b>${right.join(', ') || 'kein besonderes Viereck'}</b>.<br>Eigenschaften: ${why}.` + (R.exam ? ' Denk daran: Ein Viereck kann mehrere Namen haben.' : '<br><span class="mut">Grün = richtig angekreuzt · Rot = falsch angekreuzt · Gelb = vergessen</span>');
         ok ? R.right(ex) : R.wrong(ex, true);
       });
+      if (exam) go.innerHTML = 'Antwort speichern ✓';
       r.append(chips, go); R.mount(r);
     } };
 }
@@ -1158,7 +1281,7 @@ const WF_BANK = [
 ];
 function itWF() {
   const [q, a, ex] = pick(WF_BANK);
-  return { st: 'Station 5: Vierecke erkennen', again: itWF, sol: `Lösung: ${a ? 'wahr' : 'falsch'} – ${ex}`,
+  return { est: 30, st: 'Station 5: Vierecke erkennen', again: itWF, sol: `Lösung: ${a ? 'wahr' : 'falsch'} – ${ex}`,
     show(box, R) { const c = el('div', { class: 'narrow' }); box.append(c); WF(`Wahr oder falsch?<br><span class="stmt">„${q}"</span>`, !!a, R, c, ex); R.mount(c); } };
 }
 const RIDDLES = [
@@ -1169,7 +1292,7 @@ const RIDDLES = [
 ];
 function itRiddle() {
   const [q, a] = pick(RIDDLES);
-  return { st: 'Station 5: Vierecke erkennen', again: itRiddle, sol: 'Lösung: ' + a,
+  return { est: 40, st: 'Station 5: Vierecke erkennen', again: itRiddle, sol: 'Lösung: ' + a,
     show(box, R) { const c = el('div', { class: 'narrow' }); box.append(c); choose(c, `<b>Wer bin ich?</b><br>„${q}"`, QN.map(x => ({ t: x[1], ok: x[1] === a })), R, { keep: true, row: true, expl: `Lösung: <b>${a}</b>.` }); R.mount(c); } };
 }
 
@@ -1179,7 +1302,7 @@ function itRiddle() {
 function itPgramD(exam) {
   const type = pick(['pgram', 'rechteck', 'quadrat', 'raute']), pts = quadOf(type), nm = quadNames(pts);
   const right = nm.quadrat ? 'Quadrat' : nm.rechteck ? 'Rechteck' : nm.raute ? 'Raute' : 'Parallelogramm', D = pts[3];
-  return { st: 'Station 6: Vierecke zeichnen', again: () => itPgramD(exam), sol: 'Lösung: D liegt so, dass DC parallel zu AB ist und AD parallel zu BC.',
+  return { est: 75, st: 'Station 6: Vierecke zeichnen', again: () => itPgramD(exam), sol: 'Lösung: D liegt so, dass DC parallel zu AB ist und AD parallel zu BC.',
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8);
       k.pline(pts.slice(0, 3), 'kl c1 thick'); pts.slice(0, 3).forEach((p, i) => k.dot(p, NAMES[i]));
@@ -1208,15 +1331,15 @@ const UNITS = [
 ];
 function itCorner() {
   const pts = quadOf(pick(['trapez', 'pgram', 'rechteck', 'drachen'])), kind = pick(['tap', 'tap', 'side', 'unit']);
-  if (kind === 'unit') { const [q, a, w, ex] = pick(UNITS); return { st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: 'Lösung: ' + a, show(box, R) { const c = el('div', { class: 'narrow' }); box.append(c); choose(c, `<b>Rechne um:</b> ${q}`, [{ t: a, ok: true }, ...w.map(t => ({ t }))], R, { row: true, expl: ex }); R.mount(c); } }; }
+  if (kind === 'unit') { const [q, a, w, ex] = pick(UNITS); return { est: 40, st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: 'Lösung: ' + a, show(box, R) { const c = el('div', { class: 'narrow' }); box.append(c); choose(c, `<b>Rechne um:</b> ${q}`, [{ t: a, ok: true }, ...w.map(t => ({ t }))], R, { row: true, expl: ex }); R.mount(c); } }; }
   if (kind === 'side') {
     const j = rint(0, 3), nm = 'abcd'[j];
-    return { st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: `Lösung: Die Seite ${nm} ist ${SIDE[j]}.`,
+    return { est: 45, st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: `Lösung: Die Seite ${nm} ist ${SIDE[j]}.`,
       show(box, R) { const [l, r] = twoCol(box), k = Karo(l, 12, 8); drawQuad(k, pts);
         choose(r, `Welche Strecke ist die Seite <b>${nm}</b>?`, SIDE.map((t, i) => ({ t: 'Strecke ' + t, ok: i === j })), R, { keep: true, row: true, expl: 'Die Seite a ist AB, b ist BC, c ist CD und d ist DA.', after() { k.seg(pts[j], pts[(j + 1) % 4], 'kl hl1', 'res'); k.lab(V.mid(pts[j], pts[(j + 1) % 4]), I(0, 1), nm, 0, 'c-c1'); } }); R.mount(r); } };
   }
   const j = rint(1, 3);
-  return { st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: 'Lösung: Die Ecken heißen gegen den Uhrzeigersinn A, B, C, D.',
+  return { est: 45, st: 'Station 6: Vierecke zeichnen', again: itCorner, sol: 'Lösung: Die Ecken heißen gegen den Uhrzeigersinn A, B, C, D.',
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); k.poly(pts, 'kp c1'); pts.forEach((p, i) => k.dot(p, i === 0 ? 'A' : ''));
       r.append(el('div', { class: 'q', html: T(`Die Ecken heißen <b>gegen den Uhrzeigersinn</b> A, B, C, D. Tippe auf die Ecke <b>${NAMES[j]}</b>.`) }), el('div', { class: 'box', html: '↺ gegen den Uhrzeigersinn <span class="en">(anticlockwise)</span>' }));
@@ -1235,7 +1358,7 @@ function itPointCheck() {
   const C = pf(P), yes = Math.random() < .5; let Q = C;
   if (!yes) { const c = pick([I(1, 0), I(-1, 0), I(0, 1), I(0, -1)]); Q = V.add(C, c); if (!inK(Q, 12, 8, 0)) Q = V.sub(C, c); }
   const v = V.sub(ZP, P);
-  return { st: 'Station 7: Punktsymmetrie', again: itPointCheck, sol: yes ? 'Lösung: richtig gespiegelt.' : 'Lösung: falsch gespiegelt.',
+  return { est: 45, st: 'Station 7: Punktsymmetrie', again: itPointCheck, sol: yes ? 'Lösung: richtig gespiegelt.' : 'Lösung: falsch gespiegelt.',
     show(box, R) {
       const [l, r] = twoCol(box), k = Karo(l, 12, 8); k.dot(ZP, 'Z', 'z'); k.dot(P, 'P', 'acc'); k.dot(Q, "P'", 'c2');
       WF("Ist P' das Spiegelbild von P am Punkt Z?", yes, R, r, `Kästchen-Trick: Von P nach Z geht man ${desc(v).replace(/^/, '')}. Von Z nach P' geht man <b>noch einmal</b> genauso.` + (yes ? '' : ' Der richtige Bildpunkt ist grün.'),
@@ -1258,7 +1381,7 @@ function itPointFig(exam) {
 const PS_ITEMS = Object.keys(LET).map(ch => ({ ch, ps: !!LETPS[ch] })).concat(SHAPES.filter(s => !s.circle).map(s => ({ shape: s, ps: s.ps })));
 function itIsPS() {
   const o = pick(PS_ITEMS), name = o.ch ? `der Buchstabe <b>${o.ch}</b>` : `die Figur (${o.shape.n})`;
-  return { st: 'Station 7: Punktsymmetrie', again: itIsPS, sol: `Lösung: ${o.ps ? 'ja' : 'nein'}.`,
+  return { est: 40, st: 'Station 7: Punktsymmetrie', again: itIsPS, sol: `Lösung: ${o.ps ? 'ja' : 'nein'}.`,
     show(box, R) {
       const [l, r] = twoCol(box); let g, c;
       if (o.ch) { const lb = letterBoard(l, o.ch); g = lb.g; c = '150px 150px'; }
@@ -1278,7 +1401,7 @@ const WORDS = ['BOX', 'KOCH', 'DECKE', 'OTTO', 'MAMA', 'UHU', 'ANNA', 'AXA', 'HO
 function itWord() {
   const w = pick(WORDS), axis = pick(['w', 's']);
   const same = axis === 'w' ? [...w].every(c => HAX.has(c)) : ([...w].every(c => VAX.has(c)) && w === [...w].reverse().join(''));
-  return { st: 'Knobeln', again: itWord, sol: same ? 'Lösung: ja' : 'Lösung: nein',
+  return { est: 40, st: 'Knobeln', again: itWord, sol: same ? 'Lösung: ja' : 'Lösung: nein',
     show(box, R) {
       const c = el('div', { class: 'narrow' }); box.append(c);
       const wd = el('div', { class: 'word' }), mir = el('div', { class: 'word mir ' + (axis === 'w' ? 'mw' : 'ms') }); mir.hidden = true;
@@ -1305,7 +1428,7 @@ const KNOBEL = [
 ];
 function itKnobel() {
   const [q, a, w, ex, grid] = pick(KNOBEL);
-  return { st: 'Knobeln', again: itKnobel, sol: 'Lösung: ' + a,
+  return { est: 60, st: 'Knobeln', again: itKnobel, sol: 'Lösung: ' + a,
     show(box, R) {
       const c = el('div', { class: 'narrow' }); box.append(c);
       if (grid) { const h = el('div', { style: 'max-width:240px;margin:0 auto' }), k = Karo(h, grid + 2, grid + 2, { plain: true }); for (let i = 0; i <= grid; i++) { k.seg(I(1, 1 + i), I(1 + grid, 1 + i), 'kl c1'); k.seg(I(1 + i, 1), I(1 + i, 1 + grid), 'kl c1'); } c.append(h); }
@@ -1333,7 +1456,7 @@ function fotoBlock(host, t, after) {
   const shot = el('div', { class: 'shot' }), fb2 = el('div', { class: 'fb' });
   const take = el('button', { class: 'btn', html: '📷 Foto aufnehmen' }), send = el('button', { class: 'btn', html: '⬆️ Foto senden', hidden: '' });
   let data = null;
-  take.addEventListener('click', () => inp.click());
+  take.addEventListener('click', () => { AWAY_IGNORE = true; inp.click(); });
   inp.addEventListener('change', async () => {
     const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
     fb2.className = 'fb info'; fb2.innerHTML = 'Das Foto wird vorbereitet …';
@@ -1422,8 +1545,8 @@ const ST8 = { id: 'K', title: 'Knobeln', icon: '🧩', sub: 'Spiegelschrift und 
   tasks: [R6('Ka', 'Spiegelschrift', 'Sieht das Wort gespiegelt gleich aus?', [itWord], 6), R6('Kb', 'Knobelfragen', 'Für Profis', [itKnobel], 6)] };
 const EXAM_GENS = [itOrthoCheck, () => itTapLine(false), itMirrorCheck, () => itMirrorFig(true), itAxes, itLetter, itRelation, () => itTapLine(true), () => itNames(true), itWF, () => itPgramD(true), itPointCheck, () => itPointFig(true), itIsPS];
 const ST9 = { id: 'T', title: 'Geometrie-Test', icon: '🏆', sub: '12 gemischte Aufgaben – bis zu 3 Sterne',
-  intro: 'Teste dich: <b>12 Aufgaben</b> aus allen Geometrie-Stationen. Du hast bei jeder Aufgabe nur <b>einen Versuch</b>. Am Ende siehst du, was du noch üben solltest.',
-  tasks: [{ id: 'T', stars: 3, title: 'Geometrie-Test starten', sub: '7 richtig = ⭐ · 9 richtig = ⭐⭐ · 11 richtig = ⭐⭐⭐', run(h) { const order = shuffle(EXAM_GENS).slice(0, 12); runRound(h, findTask('T'), { exam: true, n: 12, make: i => order[i]() }); } }] };
+  intro: 'Teste dich: <b>12 Aufgaben</b> aus allen Geometrie-Stationen. Du hast bei jeder Aufgabe nur <b>einen Versuch</b>. Ob es richtig war, siehst du <b>erst am Ende</b> – mit Bild und Tipp zu jeder Aufgabe.',
+  tasks: [{ id: 'T', stars: 3, title: 'Geometrie-Test starten', sub: '7 richtig = ⭐ · 9 richtig = ⭐⭐ · 11 richtig = ⭐⭐⭐', run(h) { const order = shuffle(EXAM_GENS).slice(0, 12); runRound(h, findTask('T'), { exam: true, n: 12, make: i => { const it = order[i](); if (it.est > 60) it.est = 60; return it; } }); } }] };
 
 /* ---------- Start ---------- */
 const STATIONS = [ST1, ST2, ST3, ST4, ST5, ST6, ST7, ST8, ST9];
