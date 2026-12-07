@@ -2467,7 +2467,7 @@ body.tx-on{overflow:hidden}
     var l = jsonLS('fs-login'), kl = l && l.klasse || '';
     var alle = jahrDaten.seiten.filter(function (x) { return String(x.jahrgang || '').trim() === J && x.link && (x.app === C.app || klasseOk(x.klassen, kl)); });
     if (alle.length < 2) { if (bar) bar.remove(); return; }
-    var kurz = function (t) { return String(t || '').replace(new RegExp('^\\s*' + J.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*'), '').replace(/^\s*(Mathematik|Physik)\s*[\d-]+\s*:\s*/, ''); };
+    var kurz = function (t) { return String(t || '').replace(new RegExp('^\\s*' + J.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*'), '').replace(/^\s*(Mathematik|Physik)\s*([\d-]+)\s*:\s*/, /\d/.test(J) ? '' : '$2 · '); };
     var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
     var start = 'https://heldermarchetto.github.io/Overview/?jahr=' + encodeURIComponent(J) + (jahrDaten.sid ? '&s=' + jahrDaten.sid : '');
     var html = '<a class="gs-jt" href="' + esc(start) + '">📚 ' + esc(J) + '</a>' + alle.map(function (x) {
